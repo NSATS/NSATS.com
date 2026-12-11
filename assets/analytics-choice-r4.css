@@ -27,7 +27,7 @@
   .nsats-banner-button { min-height:44px; padding:.35rem .25rem; font-size:.9rem; }
   .nsats-banner p { font-size:.88rem; line-height:1.4; margin:.25rem 0; }
 }
-@media (max-width:330px) { .nsats-banner-actions { grid-template-columns:1fr; } }
+@media (max-width:330px) { .nsats-banner-actions { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media print { .nsats-banner { display:none !important; } }
 
 /* Legal page layout, carried over unchanged from revision 03. */

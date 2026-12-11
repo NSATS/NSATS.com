@@ -137,7 +137,7 @@ Sharing a quick update for visibility. Please review the details below and reply
 Regards,`,
 `Hi,
 
-This is a generated message for the mail demo. It includes multiple lines so the list preview looks realistic.
+The latest update is ready. Please review it before our next meeting.
 
 Thanks,`,
 `Team,
@@ -147,12 +147,12 @@ No action required at this time. This is informational and logged for audit cont
 Best,`,
 `Hello,
 
-Attached summary is a placeholder (demo). Please cross-check the reference ID and folder label for consistency.
+Please use the reference below when you reply so the team can find the related correspondence.
 
 Kind regards,`,
 `Hi,
 
-Testing end-to-end UI behaviors: pagination, preview rendering, unread state changes, and simulated decompression notices.
+Could you confirm that the information below is up to date? I will add your reply to the project record.
 
 — NSATS Mail Demo`
   ];
@@ -212,7 +212,7 @@ Testing end-to-end UI behaviors: pagination, preview rendering, unread state cha
 Reference: DEMO-${meta.ref}-${pad(k)}
 Thread: ${meta.topic}
 Folder: ${folder}
-Notes: Multi-line content is intentionally included to improve list rendering and preview realism.
+Please quote this reference in your reply.
 
 Context:
 - Item ${pad(k + 1)} of ${PER_THREAD_AVG}

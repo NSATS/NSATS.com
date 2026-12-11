@@ -1,17 +1,9 @@
-/* NSATS analytics choice, revision 04 (owner approval 26 November 2026).
- * A banner fixed at the bottom of every page until the visitor chooses. No remote requests, no third parties.
- * Optional analytics MUST check window.NSATSAnalyticsConsent.isAllowed() === true before every collection,
- * storage and send, and stop on the 'nsats:analytics-choice' event.
- * - Accept analytics / Reject analytics are saved for 6 months in the cookie nsats_analytics_choice (all nsats.com sites).
- * - A Global Privacy Control signal counts as Reject until the visitor chooses Accept in Settings; the banner is not shown.
- * - Closing with x or Escape is no choice: the banner stays away for this tab only (sessionStorage), analytics stays off.
- * - Version legal-r4: choices saved under revision 03 are not carried over, because Accept now covers more.
- */
+/* NSATS website analytics choices. Honour previous rejections. Request fresh permission for this notice. */
 (() => {
   'use strict';
   const NAME = 'nsats_analytics_choice';
   const CLOSED = 'nsats_analytics_notice_closed';
-  const VERSION = 'legal-r4-2026-12-01';
+  const VERSION = 'legal-r5-2026-12-09';
   const script = document.currentScript;
   // Site root for the legal links: data-site on the script tag (server pages carry an inline copy),
   // otherwise one folder above this file (assets/ on the website).
@@ -39,7 +31,7 @@
       const values = document.cookie.split(';').map(x => x.trim()).filter(x => x.startsWith(NAME + '='));
       if (values.length !== 1) return null;
       const value = JSON.parse(decodeURIComponent(values[0].slice(NAME.length + 1)));
-      if (!value || value.version !== VERSION || !['accept', 'reject'].includes(value.choice)) return null;
+      if (!value || (value.version !== VERSION && !(value.version === 'legal-r4-2026-12-01' && value.choice === 'reject')) || !['accept', 'reject'].includes(value.choice)) return null;
       if (!Number.isSafeInteger(value.decidedAt) || !Number.isSafeInteger(value.expiresAt)) return null;
       if (value.decidedAt <= 0 || value.decidedAt > now() || value.expiresAt <= now()) return null;
       if (value.expiresAt !== sixMonths(value.decidedAt)) return null;
@@ -47,8 +39,8 @@
     } catch (_) { return null; }
   }
   let forcedOff = false;
-  const isAllowed = () => !forcedOff && read()?.choice === 'accept';
-  window.NSATSAnalyticsConsent = Object.freeze({ isAllowed, globalPrivacyControl: gpc });
+  const isAllowed = () => !gpc && !forcedOff && read()?.choice === 'accept';
+  window.NSATSAnalyticsConsent = Object.freeze({ isAllowed, choiceRecord: () => isAllowed() ? read() : null, globalPrivacyControl: gpc });
 
   function el(tag, attrs, text) {
     const node = document.createElement(tag);
@@ -63,13 +55,13 @@
     const inner = el('div', { class: 'nsats-banner-inner' });
     const text = el('div', { class: 'nsats-banner-text' });
     const heading = el('h2', { id: 'nsats-banner-title', tabindex: '-1' }, 'Your analytics choice');
-    const p1 = el('p', {}, 'We use necessary technologies to run and protect this website, including a security record of each visit with your IP address and browser details. With your permission, optional analytics also measures how the site is used, such as time on a page, scrolling and links selected, and recognises your browser on later visits. We run it ourselves and use no third-party advertising trackers. Your choice does not affect access to any page or document.');
+    const p1 = el('p', {}, 'We record requests to protect this website. If you accept analytics, NSATS can recognise your browser and measure how you use pages and links. You can reject analytics or change your choice at any time. Both choices give you the same access.');
     const p2 = el('p', {});
-    p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html', 'Privacy notice'));
+    p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
     const settings = el('div', { class: 'nsats-banner-settings', hidden: '' });
     const lineNecessary = el('p', {}, 'Necessary functions and security record: always active');
     const lineOptional = el('p', {});
-    const lineGpc = el('p', { hidden: '' }, 'Your browser sent a Global Privacy Control signal, so optional analytics is off. You can still choose Accept analytics.');
+    const lineGpc = el('p', { hidden: '' }, 'Your browser is sending Global Privacy Control. Optional analytics stays off while this signal is active.');
     settings.append(lineNecessary, lineOptional, lineGpc);
     const message = el('p', { role: 'status', 'aria-live': 'polite' });
     text.append(heading, p1, p2, settings, message);
@@ -90,6 +82,24 @@
     // Revision 03 placed the notice inside each page; remove any copy left in a cached page.
     document.querySelectorAll('section.nsats-choice, .nsats-choice-status').forEach(n => n.remove());
     const ui = build();
+    for (const form of document.querySelectorAll('form[method="post" i]')) {
+      if (form.querySelector('[data-collection-link]')) continue;
+      const note = el('p', { 'data-collection-link': '' });
+      note.append(link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
+      form.prepend(note);
+    }
+    if (!document.querySelector('[data-analytics-settings]')) {
+      // Pages without their own link: place it with the other legal links in the footer.
+      const control = el('a', {href: '#nsats-analytics-choice', 'data-analytics-settings': ''}, 'Analytics settings');
+      const row = document.querySelector('footer .review-links');
+      if (row) row.insertBefore(control, row.querySelector('.locale-link'));
+      else {
+        const access = el('p', {class: 'nsats-settings-access'});
+        access.append(control);
+        (document.querySelector('footer') || document.querySelector('main') || document.body).append(access);
+      }
+    }
+    ui.accept.disabled = gpc;
     const links = Array.from(document.querySelectorAll('[data-analytics-settings]'));
     let returnFocus = null;
     let dismissed = false;
@@ -103,11 +113,12 @@
     function day(time) { return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); }
     function describe() {
       const record = read();
-      if (saveFailed) ui.lineOptional.textContent = 'Optional NSATS analytics: off. Your browser could not save a choice.';
+      if (gpc) ui.lineOptional.textContent = 'Optional NSATS analytics is off.';
+      else if (saveFailed) ui.lineOptional.textContent = 'Optional NSATS analytics: off. Your browser could not save a choice.';
       else if (record && record.choice === 'accept') ui.lineOptional.textContent = 'Optional NSATS analytics: on. You accepted on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
       else if (record) ui.lineOptional.textContent = 'Optional NSATS analytics: off. You rejected on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
       else ui.lineOptional.textContent = 'Optional NSATS analytics: off until chosen';
-      ui.lineGpc.hidden = !(gpc && !record);
+      ui.lineGpc.hidden = !gpc;
     }
     function pad() {
       // Keep the end of the page reachable above the banner.
@@ -115,6 +126,12 @@
       document.body.style.paddingBottom = (ui.region.offsetHeight + 8) + 'px';
     }
     function announce(reason, record = read()) {
+      if (!isAllowed()) {
+        try {
+          const domain = /(^|\.)nsats\.com$/i.test(location.hostname) ? '; Domain=nsats.com' : '';
+          document.cookie = 'nsats_visitor_id=; Path=/; Max-Age=0; SameSite=Lax' + domain + (location.protocol === 'https:' ? '; Secure' : '');
+        } catch (_) { /* Storage is unavailable. Analytics stays off. */ }
+      }
       window.dispatchEvent(new CustomEvent('nsats:analytics-choice', { detail: { allowed: isAllowed(), reason, record } }));
     }
     function show(asSettings, focus) {
@@ -131,9 +148,15 @@
       const inside = ui.region.contains(document.activeElement);
       ui.region.hidden = true;
       pad();
-      if (inside) (returnFocus || links[0])?.focus();
+      if (inside) {
+        const target = returnFocus || document.querySelector('main');
+        if (target && !returnFocus && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+        target?.focus({ preventScroll: true });
+      }
+      returnFocus = null;
     }
     function choose(choice) {
+      if (gpc && choice === 'accept') return;
       if (choice === 'reject') { forcedOff = true; announce('withdrawal'); }
       const decidedAt = now();
       const record = { version: VERSION, choice, decidedAt, expiresAt: sixMonths(decidedAt) };
@@ -191,6 +214,7 @@
 
     spacer = document.body.style.paddingBottom || '';
     dismissed = closedThisSession();
+    if (gpc && read()?.choice === 'accept') choose('reject');
     if (wantsBanner()) show(false, false); else { ui.region.hidden = true; describe(); }
     announce('initial');
   }

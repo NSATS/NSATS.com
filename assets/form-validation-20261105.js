@@ -39,7 +39,7 @@
       return s.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(s);
     });
   }
-  // The rule before 17 November 2026, kept for signing in and unsubscribing only.
+  // Existing accounts and subscriptions may use the earlier address syntax.
   function legacyOK(value) {
     var parts = value.split('@');
     if (value.length > 254 || parts.length !== 2 || parts[0].length > 64) return false;
@@ -58,6 +58,10 @@
   function endingOK(domain) { return ENDINGS.indexOf('|' + domain.slice(domain.lastIndexOf('.') + 1) + '|') !== -1; }
   function domainMessage(domain) { return 'We could not find the email domain ' + domain + '. Please check your email address.'; }
   // Signing in and unsubscribing must keep working for an address whose domain has since gone.
+  function acceptsLegacyAddress(form) {
+    var path = new URL(form.action, location.href).pathname;
+    return /\/(?:mynsats\/(?:sign-in|forgot-password|forgot-username|resend-verification)|newsletter\/unsubscribe)$/.test(path);
+  }
   function checksDomain(form) {
     var path = '';
     try { path = new URL(form.action, location.href).pathname; } catch (_) {}
@@ -94,8 +98,8 @@
     try { path = new URL(form.action, location.href).pathname; } catch (_) { path = ''; }
     if (field.type === 'email' && clean) {
       field.value = clean;
-      if (checksDomain(form) && !charsOK(clean)) return EMAIL_CHARS;
-      if (checksDomain(form) ? !emailOK(clean) : !legacyOK(clean)) return EMAIL_FORMAT;
+      if (!acceptsLegacyAddress(form) && !charsOK(clean)) return EMAIL_CHARS;
+      if (acceptsLegacyAddress(form) ? !legacyOK(clean) : !emailOK(clean)) return EMAIL_FORMAT;
       // The enquiry service does not support apostrophes, unlike the account service.
       if (form.hasAttribute('data-nsats-form') && clean.indexOf("'") !== -1) return 'This form cannot accept an apostrophe in an email address. Please use another address.';
       if (checksDomain(form)) {
@@ -242,8 +246,8 @@
     var value = field.value.trim();
     if (!value) return;
     if (!checksDomain(form)) { if (!legacyOK(value)) { clear(field); flag(field, EMAIL_FORMAT); } return; }
-    if (!charsOK(value)) { clear(field); flag(field, EMAIL_CHARS); return; }
-    if (!emailOK(value)) { clear(field); flag(field, EMAIL_FORMAT); return; }
+    if (!acceptsLegacyAddress(form) && !charsOK(value)) { clear(field); flag(field, EMAIL_CHARS); return; }
+    if (acceptsLegacyAddress(form) ? !legacyOK(value) : !emailOK(value)) { clear(field); flag(field, EMAIL_FORMAT); return; }
     var domain = domainOf(value);
     var show = function () { clear(field); flag(field, domainMessage(domain)); };
     if (!endingOK(domain)) { show(); return; }

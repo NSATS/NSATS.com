@@ -18,7 +18,7 @@
 <!-- Compose first -->
 <button class="btn primary" id="composeBtn">Compose</button>
 <div class="search">
-<input autocomplete="off" id="searchInput" placeholder="Search mail" type="search"/>
+<input autocomplete="off" id="searchInput" aria-label="Search mail" placeholder="Search mail" type="search"/>
 <button class="icon-btn" id="clearSearch" title="Clear">✕</button>
 </div>
 <select class="select" id="sortSelect" title="Sort">
@@ -117,6 +117,7 @@
 </span>
 </div>
 </div>
+<div class="mega-foot"><a href="#nsats-analytics-choice" data-analytics-settings="">Analytics settings</a></div>
 </div>
 <!-- Main layout -->
 <div class="layout">
@@ -145,6 +146,7 @@
 <div class="hint">
           Shortcuts: <b>j</b>/<b>k</b> navigate · <b>Enter</b> open · <b>u</b> unread · <b>Del</b> delete · <b>/</b> search
         </div>
+<div class="hint"><a href="#nsats-analytics-choice" data-analytics-settings="">Analytics settings</a></div>
 </div>
 </aside>
 <!-- Sidebar resizer -->
@@ -211,7 +213,7 @@
 <div aria-label="Drive items" class="message-list" id="driveList">
 <div class="msg" style="opacity:.8;">
 <div class="subject">Drive is a static demo section</div>
-<div class="snippet">We will populate this with mock folders and files in Step C.</div>
+<div class="snippet">Select an item to see its details.</div>
 </div>
 </div>
 </section>
@@ -228,7 +230,7 @@
 <div class="empty-state">
 <div class="empty-icon">🗂️</div>
 <div class="empty-title">Select a file or folder</div>
-<div class="empty-subtitle">This section will mirror the Mail UI layout.</div>
+<div class="empty-subtitle">Choose a file to view its details.</div>
 </div>
 </article>
 </section>
@@ -247,7 +249,7 @@
 <div aria-label="Contacts" class="message-list" id="contactsList">
 <div class="msg" style="opacity:.8;">
 <div class="subject">Contacts is a static demo section</div>
-<div class="snippet">We will populate this with mock people and groups in Step C.</div>
+<div class="snippet">Select an item to see its details.</div>
 </div>
 </div>
 </section>
@@ -264,7 +266,7 @@
 <div class="empty-state">
 <div class="empty-icon">👤</div>
 <div class="empty-title">Select a contact</div>
-<div class="empty-subtitle">We will show a profile card and metadata here.</div>
+<div class="empty-subtitle">Choose a contact to see their profile.</div>
 </div>
 </article>
 </section>
@@ -284,7 +286,7 @@
 <div aria-label="Documents" class="message-list" id="docsList">
 <div class="msg" style="opacity:.8;">
 <div class="subject">Documents is a static demo section</div>
-<div class="snippet">We will populate this with mock docs, PDFs, and drafts in Step C.</div>
+<div class="snippet">Select an item to see its details.</div>
 </div>
 </div>
 </section>
@@ -301,7 +303,7 @@
 <div class="empty-state">
 <div class="empty-icon">📄</div>
 <div class="empty-title">Select a document</div>
-<div class="empty-subtitle">We will render a clean preview here.</div>
+<div class="empty-subtitle">Choose a document to read its preview.</div>
 </div>
 </article>
 </section>
@@ -320,7 +322,7 @@
 <div aria-label="Sharing links" class="message-list" id="sharingList">
 <div class="msg" style="opacity:.8;">
 <div class="subject">File sharing is a static demo section</div>
-<div class="snippet">We will populate this with mock links and permissions in Step C.</div>
+<div class="snippet">Select an item to see its details.</div>
 </div>
 </div>
 </section>

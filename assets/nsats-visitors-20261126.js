@@ -1,131 +1,126 @@
-/* NSATS visitor monitoring, page script. Legal revision 04, 26 November 2026.
- *
- * For every visitor (security record): one message when the page opens with the page address, the referring
- * address and whether the browser reports automatic control; and, when the page is left, whether mouse,
- * keyboard or touch was used. The receiver adds the IP address and browser from the connection.
- * Only after the visitor chose "Accept analytics" (window.NSATSAnalyticsConsent.isAllowed() === true):
- * time in view, scroll depth, links selected, loading times, screen size, language and time zone,
- * a "still here" message every 30 seconds, and one random identifier cookie (nsats_visitor_id, 6 months)
- * so that a later visit is recognised. The receiver also refuses these fields when no identifier is sent.
- * Never read: anything typed into a form or field.
- * Where it sends: the address in this script tag's data-endpoint attribute, on NSATS's own server only.
- */
+/* NSATS visit records. The page sends one security event. Further measurement needs consent. */
 (() => {
   'use strict';
-  const tag = document.currentScript;
-  const endpoint = tag && tag.getAttribute('data-endpoint');
-  if (!endpoint || !navigator.sendBeacon) return;
+  const endpoint = document.currentScript?.getAttribute('data-endpoint');
+  if (!endpoint || !window.fetch) return;
 
-  const PRIVATE = ['/d/', '/v/', '/p/', '/get/', '/e/', '/mynsats/verify', '/mynsats/reset', '/newsletter/confirm',
-    '/newsletter/stop', '/dataset-link', '/access'];
-  const ID_NAME = 'nsats_visitor_id';
-  const SIX_MONTHS = 60 * 60 * 24 * 183;
-
-  const random = () => {
-    const b = new Uint8Array(16);
-    crypto.getRandomValues(b);
-    return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
-  };
-  // A private link is cut to its family before it leaves the browser; the receiver cuts it again.
-  const safe = (address) => {
-    try {
-      const u = new URL(address, location.href);
-      const p = u.pathname.toLowerCase();
-      for (const pre of PRIVATE) {
-        if (p.startsWith(pre) || p === pre.replace(/\/$/, '')) return u.origin + pre.replace(/\/$/, '') + '/[hidden]';
-      }
-      return u.origin + u.pathname + u.search;
-    } catch (_) { return ''; }
-  };
-  const cookieDomain = () => (location.hostname.endsWith('.nsats.com') || location.hostname === 'nsats.com') ? '; Domain=nsats.com' : '';
-  const readId = () => {
-    const m = document.cookie.split(';').map(x => x.trim()).find(x => x.startsWith(ID_NAME + '='));
-    const v = m ? m.slice(ID_NAME.length + 1) : '';
-    return /^[a-f0-9]{32}$/.test(v) ? v : '';
-  };
-  const dropId = () => { document.cookie = ID_NAME + '=; Max-Age=0; Path=/' + cookieDomain() + '; SameSite=Lax; Secure'; };
-  const allowed = () => { try { return window.NSATSAnalyticsConsent && window.NSATSAnalyticsConsent.isAllowed() === true; } catch (_) { return false; } };
-  // The identifier exists only while the visitor's choice is "accept". It is removed as soon as it is not.
-  const visitorId = () => {
-    if (!allowed()) { if (readId()) dropId(); return ''; }
-    let id = readId();
-    if (!id) {
-      id = random();
-      document.cookie = ID_NAME + '=' + id + '; Max-Age=' + SIX_MONTHS + '; Path=/' + cookieDomain() + '; SameSite=Lax; Secure';
-    }
-    return id;
-  };
-
-  const pid = random();
-  let input = false, maxScroll = 0, shown = 0, since = document.visibilityState === 'visible' ? performance.now() : 0, lcp = 0;
-  let leftSent = false;
-  const inView = () => Math.round(shown + (since ? performance.now() - since : 0));
-  const scrolled = () => {
-    if (!allowed()) return;
-    const h = document.documentElement;
-    const full = Math.max(h.scrollHeight, document.body ? document.body.scrollHeight : 0);
-    const seen = (window.scrollY || h.scrollTop) + window.innerHeight;
-    if (full > 0) maxScroll = Math.max(maxScroll, Math.min(100, Math.round(100 * seen / full)));
-  };
-  const timing = () => {
-    const n = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
-    return n ? { ttfb: Math.round(n.responseStart), load: Math.round(n.loadEventEnd) } : { ttfb: 0, load: 0 };
-  };
-  const beacon = (body) => {
-    // text/plain keeps this a simple request: no cookies are sent with it and no answer is read.
-    try { navigator.sendBeacon(endpoint, new Blob([JSON.stringify(body)], { type: 'text/plain' })); } catch (_) {}
-  };
-  // Security record: the same for every visitor, whatever the choice.
-  const security = (t) => ({ t, pid, url: safe(location.href), ref: document.referrer ? safe(document.referrer) : '',
-    input, auto: navigator.webdriver === true });
-  // Optional analytics: only with consent; otherwise nothing beyond the security record is read or sent.
-  const send = (t, extra) => {
-    const body = security(t);
-    if (allowed()) {
-      const tm = timing();
-      Object.assign(body, {
-        vid: visitorId(), sw: screen.width, sh: screen.height, lang: navigator.language || '',
-        tz: (Intl.DateTimeFormat().resolvedOptions().timeZone) || '',
-        dwell: inView(), scroll: maxScroll, ttfb: tm.ttfb, load: tm.load, lcp
-      }, extra || {});
-    } else {
-      visitorId(); // removes an identifier left from an earlier "accept"
-    }
-    beacon(body);
-  };
-  const leave = () => {
-    if (since) { shown += performance.now() - since; since = 0; }
-    scrolled();
-    if (allowed()) { send('ping'); return; }
-    // Without consent one closing message carries only the input signal, once per page.
-    if (!leftSent && input) { leftSent = true; send('ping'); }
-  };
-
-  try {
-    new PerformanceObserver((list) => { for (const e of list.getEntries()) lcp = Math.max(lcp, Math.round(e.startTime)); })
-      .observe({ type: 'largest-contentful-paint', buffered: true });
-  } catch (_) {}
-  const once = () => { input = true; };
-  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'mousemove']) {
-    addEventListener(ev, once, { once: true, passive: true, capture: true });
+  const cookieName = 'nsats_visitor_id';
+  const privatePaths = /^\/(d|v|p|get|e|mynsats\/(?:verify|reset)|newsletter\/(?:confirm|stop)|dataset-link|access)(?:\/|$)/i;
+  const consent = () => window.NSATSAnalyticsConsent?.isAllowed() === true &&
+    navigator.globalPrivacyControl !== true;
+  function randomId() {
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   }
-  addEventListener('scroll', scrolled, { passive: true });
+  function address(raw) {
+    try {
+      const url = new URL(raw, location.href);
+      if (!['http:', 'https:'].includes(url.protocol)) return '';
+      if (url.origin !== location.origin) return url.origin;
+      const match = url.pathname.match(privatePaths);
+      return url.origin + (match ? '/' + match[1] + '/[hidden]' : url.pathname);
+    } catch (_) { return ''; }
+  }
+  function visitorId() {
+    if (!consent()) return '';
+    try {
+      const read = () => document.cookie.split(';').map(s => s.trim())
+        .find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
+      const saved = read();
+      if (saved && /^[a-f0-9]{32}$/.test(saved)) return saved;
+      const expires = window.NSATSAnalyticsConsent.choiceRecord?.()?.expiresAt;
+      if (!(expires > Date.now())) return '';
+      const id = randomId();
+      const scope = /(^|\.)nsats\.com$/i.test(location.hostname) ? '; Domain=nsats.com' : '';
+      document.cookie = cookieName + '=' + id + '; Path=/; SameSite=Lax; Secure; Expires=' +
+        new Date(expires).toUTCString() + scope;
+      return read() === id ? id : '';
+    } catch (_) { return ''; }
+  }
+  const pid = randomId();
+  function post(body) {
+    if (body.t === 'view' && ['beta.nsats.com', 'nsats.com', 'www.nsats.com'].includes(location.hostname) &&
+        location.search && !privatePaths.test(location.pathname) && !/^\/search(?:\.html)?$/i.test(location.pathname)) {
+      // The site search box is excluded: typed search words are never sent.
+      // The receiver classifies the request in memory, then retains only matched security labels.
+      body.securityQuery = location.search.slice(1, 1001);
+    }
+    fetch(endpoint, {method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer',
+      keepalive: true, headers: {'Content-Type': 'text/plain'}, body: JSON.stringify(body)}).catch(() => {});
+  }
+  let active = false, visibleSince = null, dwell = 0, scroll = 0, lcp = 0, observer;
+  const atEntry = consent();
+  function visible() { return document.visibilityState === 'visible'; }
+  function scrollNow() {
+    if (!active || !consent()) return;
+    const height = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+    if (height) scroll = Math.max(scroll, Math.min(100, Math.round(100 * (window.scrollY + innerHeight) / height)));
+  }
+  function sync() {
+    const next = consent();
+    if (next === active) return;
+    active = next;
+    observer?.disconnect();
+    visibleSince = active && visible() ? performance.now() : null;
+    dwell = scroll = lcp = 0;
+    if (active && window.PerformanceObserver) {
+      try {
+        observer = new PerformanceObserver(list => {
+          if (active && consent()) for (const item of list.getEntries()) lcp = Math.max(lcp, Math.round(item.startTime));
+        });
+        if (atEntry && initial) observer.observe({type: 'largest-contentful-paint', buffered: true});
+      } catch (_) { /* Page timing is optional. */ }
+    }
+  }
+  let initial = true;
+  let includeNavigation = atEntry;
+  function measure(type, href) {
+    sync();
+    if (!active) return false;
+    const vid = visitorId();
+    const choice = window.NSATSAnalyticsConsent.choiceRecord?.();
+    if (!vid || !choice) return false;
+    scrollNow();
+    const nav = includeNavigation ? performance.getEntriesByType('navigation')[0] : null;
+    const body = {t: type, pid, url: address(location.href), vid, choiceVersion: choice.version, choiceTime: choice.decidedAt, sw: screen.width, sh: screen.height,
+      lang: navigator.language, tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      dwell: Math.round(dwell + (visibleSince === null ? 0 : performance.now() - visibleSince)),
+      scroll, ttfb: Math.round(nav?.responseStart || 0), load: Math.round(nav?.loadEventEnd || 0), lcp};
+    if (atEntry && includeNavigation && document.referrer) body.ref = address(document.referrer);
+    if (href) body.href = href;
+    post(body);
+    return true;
+  }
+  sync();
+  initial = false;
+  // The security event is always sent, including when an older cached choice script gives no choice record.
+  if (!(active && measure('view'))) post({t: 'view', pid, url: address(location.href)});
+
+  addEventListener('nsats:analytics-choice', () => {
+    if (!consent()) includeNavigation = false;
+    sync();
+  });
+  addEventListener('scroll', scrollNow, {passive: true});
+  document.addEventListener('click', e => {
+    if (!consent()) return;
+    const link = e.target.closest?.('a[href]');
+    if (link) {
+      const href = address(link.href);
+      if (href) measure('click', href);
+    }
+  }, {capture: true, passive: true});
+  function leave() {
+    sync();
+    if (!active || visibleSince === null) return;
+    dwell += performance.now() - visibleSince;
+    visibleSince = null;
+    measure('ping');
+  }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { since = performance.now(); }
-    else leave();
+    sync();
+    if (!visible()) leave();
+    else if (active && visibleSince === null) visibleSince = performance.now();
   });
   addEventListener('pagehide', leave);
-  // Links only, and only with consent: the address a link points to. Buttons and form fields are not looked at.
-  document.addEventListener('click', (e) => {
-    if (!allowed()) return;
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (a) send('click', { href: safe(a.href) });
-  }, { capture: true, passive: true });
-  // A change of the visitor's choice takes effect at once.
-  addEventListener('nsats:analytics-choice', () => { visitorId(); });
-
-  send('view');
-  // While the page stays open and in view, and only with consent, say so every 30 seconds for the live list.
-  setInterval(() => { if (allowed() && document.visibilityState === 'visible') { scrolled(); send('ping'); } }, 30000);
-  addEventListener('load', () => setTimeout(() => { if (allowed()) send('ping'); }, 1500));
+  setInterval(() => { if (consent() && visible()) measure('ping'); }, 30000);
+  addEventListener('load', () => setTimeout(() => { if (consent() && visible()) measure('ping'); }, 1500));
 })();

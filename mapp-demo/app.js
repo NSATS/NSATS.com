@@ -1100,7 +1100,7 @@ Phone: +971 5${String(10000000 + i).slice(1)}
 
 Notes:
 - This is dummy data for a polished contacts experience.
-- “Email” and “Call” actions can be wired later.`,
+- Contact details are examples for this demonstration.`,
       });
     }
     return items;
@@ -1126,7 +1126,7 @@ Author: ${i % 2 ? "demo_user@nsats.com" : "Project Team"}
 Status: ${i % 5 === 0 ? "Review" : "Active"}
 
 Body:
-This is placeholder text for a document preview pane. It is intentionally multi-line to make the UI feel realistic.
+The team uses this note to record decisions, supporting information and follow-up work.
 
 Sections:
 1) Summary
@@ -1153,15 +1153,14 @@ Sections:
         body:
 `Sharing details (static demo)
 
-Link: https://share.nsats.com/demo/${i}
+Sample link reference: SHARE-${i}
 Target: ${i % 2 ? `Document_${i}.pdf` : `Project Folder ${i}`}
 Permission: ${perm}
 Expiry: ${i % 4 === 0 ? "Never" : `In ${i % 30 + 1} days`}
 Created: ${new Date(now - i * 7200 * 1000).toLocaleString()}
 
 Notes:
-- Copy/Revoke buttons can be wired later.
-- This is dummy data for layout realism.`,
+This example shows the access level and expiry of a shared item.`,
       });
     }
     return items;
