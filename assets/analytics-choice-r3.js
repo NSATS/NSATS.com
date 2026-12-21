@@ -28,9 +28,9 @@
   }
   function read() {
     try {
-      const values = document.cookie.split(';').map(x => x.trim()).filter(x => x.startsWith(NAME + '='));
+      const values = cookieValues(NAME);
       if (values.length !== 1) return null;
-      const value = JSON.parse(decodeURIComponent(values[0].slice(NAME.length + 1)));
+      const value = JSON.parse(decodeURIComponent(values[0]));
       if (!value || (value.version !== VERSION && value.version !== 'legal-r5-2026-12-09' && !(value.version === 'legal-r4-2026-12-01' && value.choice === 'reject')) || !['accept', 'reject'].includes(value.choice)) return null;
       if (!Number.isSafeInteger(value.decidedAt) || !Number.isSafeInteger(value.expiresAt)) return null;
       if (value.decidedAt <= 0 || value.decidedAt > now() || value.expiresAt <= now()) return null;
@@ -43,13 +43,34 @@
   const eraseCookie = 'nsats_erase_pending';
   const nsatsHost = /(^|\.)nsats\.com$/i.test(location.hostname);
   const scope = '; Path=/; SameSite=Lax' + (nsatsHost ? '; Domain=nsats.com; Secure' : '');
-  function cookie(name) {
+  const VISITOR = 'nsats_visitor_id';
+  function cookieValues(name) {
     try {
-      return document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith(name + '='))?.slice(name.length + 1) || '';
-    } catch (_) { return ''; }
+      const prefix = name + '=';
+      return document.cookie.split(';').map(s => s.trim())
+        .filter(s => s.startsWith(prefix)).map(s => s.slice(prefix.length));
+    } catch (_) { return []; }
+  }
+  function clearCookie(name) {
+    // All versions used Path=/, with either a host-only or shared cookie.
+    const expired = name + '=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT';
+    try {
+      document.cookie = expired + '; Path=/; SameSite=Lax';
+      if (nsatsHost) document.cookie = expired + scope;
+    } catch (_) {}
+  }
+  function setUntil(name, value, deadline) {
+    // Never calculate a new six-month period on return. The original
+    // decision controls both browser lifetimes, even for older releases.
+    const seconds = Math.floor((deadline - now()) / 1000);
+    if (seconds <= 0) { clearCookie(name); return; }
+    try {
+      document.cookie = name + '=' + value + scope + '; Expires=' +
+        new Date(deadline).toUTCString() + '; Max-Age=' + seconds;
+    } catch (_) {}
   }
   function pending() {
-    return cookie(eraseCookie).split('.').filter(s => /^[a-f0-9]{64}$/.test(s));
+    return cookieValues(eraseCookie).flatMap(s => s.split('.')).filter(s => /^[a-f0-9]{64}$/.test(s));
   }
   function queue(proofs) {
     try {
@@ -73,10 +94,13 @@
     finally { sending.delete(proof); }
   }
   function retryWithdrawals() { pending().forEach(sendWithdrawal); }
-  async function eraseTracking() {
-    const id = cookie('nsats_visitor_id');
-    if (!id) return;
-    try { document.cookie = 'nsats_visitor_id=; Max-Age=0' + scope; } catch (_) {}
+  function eraseTracking() {
+    const ids = cookieValues(VISITOR);
+    if (!ids.length) return;
+    clearCookie(VISITOR);
+    for (const id of new Set(ids)) requestErasure(id);
+  }
+  async function requestErasure(id) {
     if (!/^[a-f0-9]{32}$/.test(id)) return;
     try {
       const bytes = new TextEncoder().encode('nsats-erase-v1:' + id);
@@ -101,6 +125,33 @@
 
   let forcedOff = false;
   const isAllowed = () => !gpc && !forcedOff && read()?.choice === 'accept';
+  function checkReturningBrowser() {
+    const record = read();
+    if (!record) {
+      if (cookieValues(NAME).length) clearCookie(NAME);
+      eraseTracking();
+      return;
+    }
+    const ids = cookieValues(VISITOR);
+    if (record.choice === 'accept' && !gpc && (ids.length > 1 ||
+        (ids.length === 1 && !/^[a-f0-9]{32}$/.test(ids[0])))) {
+      clearCookie(NAME);
+      eraseTracking();
+      return;
+    }
+    // Remove any old host-only copies before capping the shared cookies.
+    if (nsatsHost && location.hostname !== 'nsats.com') {
+      try {
+        document.cookie = NAME + '=; Path=/; Max-Age=0';
+        if (record.choice === 'accept' && !gpc) document.cookie = VISITOR + '=; Path=/; Max-Age=0';
+      } catch (_) {}
+    }
+    setUntil(NAME, encodeURIComponent(JSON.stringify(record)), record.expiresAt);
+    if (isAllowed() && ids.length === 1) setUntil(VISITOR, ids[0], record.expiresAt);
+    else if (!isAllowed()) eraseTracking();
+  }
+  // The deferred visitor script can run before DOMContentLoaded.
+  checkReturningBrowser();
   window.NSATSAnalyticsConsent = Object.freeze({ isAllowed, choiceRecord: () => isAllowed() ? read() : null, globalPrivacyControl: gpc });
 
   function el(tag, attrs, text) {
@@ -218,14 +269,7 @@
       if (choice === 'reject') { forcedOff = true; announce('withdrawal'); }
       const decidedAt = now();
       const record = { version: VERSION, choice, decidedAt, expiresAt: sixMonths(decidedAt) };
-      const host = location.hostname.toLowerCase();
-      const production = host === 'nsats.com' || host.endsWith('.nsats.com');
-      const scope = production ? '; Domain=nsats.com; Secure' : (location.protocol === 'https:' ? '; Secure' : '');
-      try {
-        document.cookie = NAME + '=' + encodeURIComponent(JSON.stringify(record)) +
-          '; Path=/; SameSite=Lax; Expires=' + new Date(record.expiresAt).toUTCString() +
-          '; Max-Age=' + Math.floor((record.expiresAt - decidedAt) / 1000) + scope;
-      } catch (_) { /* treated as not saved below */ }
+      setUntil(NAME, encodeURIComponent(JSON.stringify(record)), record.expiresAt);
       const saved = read();
       if (!saved || saved.choice !== choice || saved.decidedAt !== decidedAt) {
         forcedOff = true; saveFailed = true; describe();
@@ -258,6 +302,7 @@
       const record = read();
       const next = JSON.stringify(record);
       if (next !== last) {
+        if (!record && cookieValues(NAME).length) clearCookie(NAME);
         last = next;
         announce(record ? 'other-page-choice' : 'expired-or-removed', record);
         describe();
