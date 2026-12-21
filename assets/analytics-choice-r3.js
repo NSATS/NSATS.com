@@ -167,7 +167,11 @@
     const inner = el('div', { class: 'nsats-banner-inner' });
     const text = el('div', { class: 'nsats-banner-text' });
     const heading = el('h2', { id: 'nsats-banner-title', tabindex: '-1' }, 'Your analytics choice');
-    const p1 = el('p', {}, 'We record requests to detect site scans and attacks on our forms. If you accept analytics, NSATS can recognise your browser and measure how you use pages and links. You can reject analytics or change your choice at any time. Both choices give you the same access.');
+    const p1 = el('p', {}, 'We log requests to detect attacks. With your permission, we measure site use and recognise repeat visits. You can change your choice at any time.');
+    const objection = el('p', { class: 'nsats-objection' });
+    const label = el('strong', {});
+    label.append(link('nsats/trust/privacy/index.html#right-to-object', 'Your right to object'));
+    objection.append(label, document.createTextNode(' — You can object to direct marketing at any time. When we rely on legitimate interests, you can object for reasons specific to your situation.'));
     const p2 = el('p', {});
     p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
     const settings = el('div', { class: 'nsats-banner-settings', hidden: '' });
@@ -176,7 +180,7 @@
     const lineGpc = el('p', { hidden: '' }, 'Your browser is sending Global Privacy Control. Optional analytics stays off while this signal is active.');
     settings.append(lineNecessary, lineOptional, lineGpc);
     const message = el('p', { role: 'status', 'aria-live': 'polite' });
-    text.append(heading, p1, p2, settings, message);
+    text.append(heading, p1, p2, objection, settings, message);
     const actions = el('div', { class: 'nsats-banner-actions' });
     const accept = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Accept analytics');
     const reject = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Reject analytics');
@@ -210,6 +214,12 @@
         access.append(control);
         (document.querySelector('footer') || document.querySelector('main') || document.body).append(access);
       }
+    }
+    // Keep the right accessible after a saved choice and with Global Privacy Control.
+    const footerControl = document.querySelector('footer [data-analytics-settings], .nsats-settings-access [data-analytics-settings]') ||
+      document.querySelector('[data-analytics-settings]');
+    if (footerControl && !footerControl.parentElement.querySelector('a[href$="#right-to-object"]')) {
+      footerControl.after(document.createTextNode(' '), link('nsats/trust/privacy/index.html#right-to-object', 'Your right to object'));
     }
     ui.accept.disabled = gpc;
     const links = Array.from(document.querySelectorAll('[data-analytics-settings]'));
@@ -295,8 +305,23 @@
     links.forEach(a => a.addEventListener('click', e => { e.preventDefault(); returnFocus = a; show(true, true); }));
     window.addEventListener('resize', pad);
 
-    // Whether the banner should open by itself: no saved choice, not closed in this tab, and no GPC signal.
-    const wantsBanner = () => !read() && !dismissed && !gpc;
+    // Keep the right and request form readable without requiring a cookie choice.
+    // Following either link must not change stored consent or submit a form.
+    function objectionTarget() {
+      if (location.hash === '#right-to-object') return document.getElementById('right-to-object');
+      if (location.hash === '#objection') return document.getElementById('objection');
+      return null;
+    }
+    function openObjection() {
+      const target = objectionTarget();
+      if (!target) return;
+      if (!ui.region.hidden) hide();
+      if (target.id !== 'objection') return;
+      const field = document.querySelector('main form select[name="request_type"]');
+      if (field && !field.value) field.value = 'Objection to processing';
+    }
+    window.addEventListener('hashchange', openObjection);
+    const wantsBanner = () => !read() && !dismissed && !gpc && !objectionTarget();
     let last = JSON.stringify(read());
     function sync() {
       const record = read();
@@ -319,6 +344,7 @@
     dismissed = closedThisSession();
     if (gpc && read()?.choice === 'accept') choose('reject');
     if (wantsBanner()) show(false, false); else { ui.region.hidden = true; describe(); }
+    openObjection();
     announce('initial');
   }
   if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
