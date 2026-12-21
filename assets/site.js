@@ -70,6 +70,9 @@
     if (!pats.length && !pf.value) { count.textContent = 'Enter one or more words to search the website.'; return; }
     const rows = [];
     for (const r of window.NSATS_SEARCH || []) {
+      // A stale search index must never surface a legal page.
+      const path = new URL(r.h, "https://nsats.com/").pathname.toLowerCase();
+      if (/^\/nsats\/(?:trust|careers\/privacy|suppliers\/(?:terms|code-of-conduct))(?:\/|$)/.test(path)) continue;
       if (pf.value && r.p !== pf.value) continue;
       const title = norm(r.t), body = norm(r.t + ' ' + r.l + ' ' + r.x + ' ' + r.id);
       if (!pats.every(p => p.test(body))) continue;
