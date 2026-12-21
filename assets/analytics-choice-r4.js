@@ -1,9 +1,9 @@
-/* NSATS website analytics choices. Honour previous rejections. Request fresh permission for this notice. */
+/* Preserve existing choice deadlines. A new consent period starts only after a fresh choice. */
 (() => {
   'use strict';
   const NAME = 'nsats_analytics_choice';
   const CLOSED = 'nsats_analytics_notice_closed';
-  const VERSION = 'legal-r5-2026-12-09';
+  const VERSION = 'analytics-2026-12-21';
   const script = document.currentScript;
   // Site root for the legal links: data-site on the script tag (server pages carry an inline copy),
   // otherwise one folder above this file (assets/ on the website).
@@ -31,13 +31,74 @@
       const values = document.cookie.split(';').map(x => x.trim()).filter(x => x.startsWith(NAME + '='));
       if (values.length !== 1) return null;
       const value = JSON.parse(decodeURIComponent(values[0].slice(NAME.length + 1)));
-      if (!value || (value.version !== VERSION && !(value.version === 'legal-r4-2026-12-01' && value.choice === 'reject')) || !['accept', 'reject'].includes(value.choice)) return null;
+      if (!value || (value.version !== VERSION && value.version !== 'legal-r5-2026-12-09' && !(value.version === 'legal-r4-2026-12-01' && value.choice === 'reject')) || !['accept', 'reject'].includes(value.choice)) return null;
       if (!Number.isSafeInteger(value.decidedAt) || !Number.isSafeInteger(value.expiresAt)) return null;
       if (value.decidedAt <= 0 || value.decidedAt > now() || value.expiresAt <= now()) return null;
       if (value.expiresAt !== sixMonths(value.decidedAt)) return null;
-      return { version: VERSION, choice: value.choice, decidedAt: value.decidedAt, expiresAt: value.expiresAt };
+      return { version: value.version, choice: value.choice, decidedAt: value.decidedAt, expiresAt: value.expiresAt };
     } catch (_) { return null; }
   }
+  // Retry only a one-way deletion proof, never the tracking identifier.
+  // The necessary cookie lets a later page finish an interrupted withdrawal.
+  const eraseCookie = 'nsats_erase_pending';
+  const nsatsHost = /(^|\.)nsats\.com$/i.test(location.hostname);
+  const scope = '; Path=/; SameSite=Lax' + (nsatsHost ? '; Domain=nsats.com; Secure' : '');
+  function cookie(name) {
+    try {
+      return document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith(name + '='))?.slice(name.length + 1) || '';
+    } catch (_) { return ''; }
+  }
+  function pending() {
+    return cookie(eraseCookie).split('.').filter(s => /^[a-f0-9]{64}$/.test(s));
+  }
+  function queue(proofs) {
+    try {
+      document.cookie = eraseCookie + '=' + proofs.join('.') + scope + '; Max-Age=' + (proofs.length ? 86400 : 0);
+    } catch (_) { /* Try delivery immediately even when storage is unavailable. */ }
+  }
+  const sending = new Set();
+  async function sendWithdrawal(proof) {
+    if (sending.has(proof)) return;
+    sending.add(proof);
+    try {
+      const response = await fetch('https://files.nsats.com/visit/e', {
+        method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
+        headers: {'Content-Type': 'text/plain'}, body: JSON.stringify({t: 'withdraw', proof})
+      });
+      if (response.status === 204) {
+        const saved = pending();
+        if (saved.includes(proof)) queue(saved.filter(p => p !== proof));
+      }
+    } catch (_) { /* Queued until acknowledged, or for up to a day. */ }
+    finally { sending.delete(proof); }
+  }
+  function retryWithdrawals() { pending().forEach(sendWithdrawal); }
+  async function eraseTracking() {
+    const id = cookie('nsats_visitor_id');
+    if (!id) return;
+    try { document.cookie = 'nsats_visitor_id=; Max-Age=0' + scope; } catch (_) {}
+    if (!/^[a-f0-9]{32}$/.test(id)) return;
+    try {
+      const bytes = new TextEncoder().encode('nsats-erase-v1:' + id);
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      const proof = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+      queue([...new Set([...pending(), proof])]);
+      await sendWithdrawal(proof);
+    } catch (_) {
+      // No Web Crypto in an older browser. Use the secure receiver directly.
+      try {
+        await fetch('https://files.nsats.com/visit/e', {
+          method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
+          headers: {'Content-Type': 'text/plain'}, body: JSON.stringify({t: 'withdraw', vid: id})
+        });
+      } catch (_) {}
+    }
+  }
+  window.addEventListener('online', retryWithdrawals);
+  window.addEventListener('pageshow', retryWithdrawals);
+  window.setInterval(retryWithdrawals, 60000);
+  retryWithdrawals();
+
   let forcedOff = false;
   const isAllowed = () => !gpc && !forcedOff && read()?.choice === 'accept';
   window.NSATSAnalyticsConsent = Object.freeze({ isAllowed, choiceRecord: () => isAllowed() ? read() : null, globalPrivacyControl: gpc });
@@ -55,7 +116,7 @@
     const inner = el('div', { class: 'nsats-banner-inner' });
     const text = el('div', { class: 'nsats-banner-text' });
     const heading = el('h2', { id: 'nsats-banner-title', tabindex: '-1' }, 'Your analytics choice');
-    const p1 = el('p', {}, 'We record requests to protect this website. If you accept analytics, NSATS can recognise your browser and measure how you use pages and links. You can reject analytics or change your choice at any time. Both choices give you the same access.');
+    const p1 = el('p', {}, 'We record requests to detect site scans and attacks on our forms. If you accept analytics, NSATS can recognise your browser and measure how you use pages and links. You can reject analytics or change your choice at any time. Both choices give you the same access.');
     const p2 = el('p', {});
     p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
     const settings = el('div', { class: 'nsats-banner-settings', hidden: '' });
@@ -126,12 +187,7 @@
       document.body.style.paddingBottom = (ui.region.offsetHeight + 8) + 'px';
     }
     function announce(reason, record = read()) {
-      if (!isAllowed()) {
-        try {
-          const domain = /(^|\.)nsats\.com$/i.test(location.hostname) ? '; Domain=nsats.com' : '';
-          document.cookie = 'nsats_visitor_id=; Path=/; Max-Age=0; SameSite=Lax' + domain + (location.protocol === 'https:' ? '; Secure' : '');
-        } catch (_) { /* Storage is unavailable. Analytics stays off. */ }
-      }
+      if (!isAllowed()) eraseTracking();
       window.dispatchEvent(new CustomEvent('nsats:analytics-choice', { detail: { allowed: isAllowed(), reason, record } }));
     }
     function show(asSettings, focus) {
@@ -157,6 +213,8 @@
     }
     function choose(choice) {
       if (gpc && choice === 'accept') return;
+      // A second press cannot renew an existing tracking period.
+      if (choice === 'accept' && isAllowed()) { hide(); return; }
       if (choice === 'reject') { forcedOff = true; announce('withdrawal'); }
       const decidedAt = now();
       const record = { version: VERSION, choice, decidedAt, expiresAt: sixMonths(decidedAt) };
@@ -180,7 +238,7 @@
       describe();
       last = JSON.stringify(saved);
       announce('choice', saved);
-      ui.status.textContent = choice === 'accept' ? 'Your analytics choice has been saved.' : 'Your choice has been saved. Optional analytics is off in this browser. Contact our privacy team about information already collected.';
+      ui.status.textContent = choice === 'accept' ? 'Your analytics choice has been saved.' : 'Your choice has been saved. Optional analytics is off in this browser.';
       hide();
     }
     function dismiss() { dismissed = true; if (!read()) rememberClosed(true); hide(); }

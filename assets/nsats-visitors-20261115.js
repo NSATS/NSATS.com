@@ -36,7 +36,8 @@
       return read() === id ? id : '';
     } catch (_) { return ''; }
   }
-  const pid = randomId();
+  let pid = randomId();
+  let lastId = null;
   function post(body) {
     if (body.t === 'view' && ['beta.nsats.com', 'nsats.com', 'www.nsats.com'].includes(location.hostname) &&
         location.search && !privatePaths.test(location.pathname) && !/^\/search(?:\.html)?$/i.test(location.pathname)) {
@@ -79,6 +80,15 @@
     const vid = visitorId();
     const choice = window.NSATSAnalyticsConsent.choiceRecord?.();
     if (!vid || !choice) return false;
+    if (lastId && lastId !== vid) {
+      // A fresh grant in the same open tab starts a separate page record.
+      pid = randomId();
+      dwell = scroll = lcp = 0;
+      visibleSince = visible() ? performance.now() : null;
+      includeNavigation = false;
+      post({t: 'view', pid, url: address(location.href)});
+    }
+    lastId = vid;
     scrollNow();
     const nav = includeNavigation ? performance.getEntriesByType('navigation')[0] : null;
     const body = {t: type, pid, url: address(location.href), vid, choiceVersion: choice.version, choiceTime: choice.decidedAt, sw: screen.width, sh: screen.height,

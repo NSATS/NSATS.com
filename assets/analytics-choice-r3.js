@@ -1,16 +1,22 @@
-/* Necessary privacy preference only. No analytics, remote requests or third-party dependencies.
- * Future analytics MUST check window.NSATSAnalyticsConsent?.isAllowed() === true
- * before every collection, storage, load and send; cancel work on nsats:analytics-choice.
- * 14 November 2026 (owner, A12/O1/U1): closing the notice with × or Escape is remembered for this browser session
- * only (sessionStorage, no cookie, nothing sent); the settings panel shows the saved choice and its dates.
- */
+/* Preserve existing choice deadlines. A new consent period starts only after a fresh choice. */
 (() => {
   'use strict';
   const NAME = 'nsats_analytics_choice';
   const CLOSED = 'nsats_analytics_notice_closed';
-  const VERSION = 'legal-r3-2026-11-11';
-  const region = document.getElementById('nsats-analytics-choice');
+  const VERSION = 'analytics-2026-12-21';
+  const script = document.currentScript;
+  // Site root for the legal links: data-site on the script tag (server pages carry an inline copy),
+  // otherwise one folder above this file (assets/ on the website).
+  const root = (() => {
+    try {
+      const site = script && script.getAttribute('data-site');
+      if (site && /^https:\/\/[a-z0-9.-]+\/$/i.test(site)) return site;
+      return new URL('../', script && script.src ? script.src : location.href).href;
+    } catch (_) { return '/'; }
+  })();
+  const gpc = (() => { try { return navigator.globalPrivacyControl === true; } catch (_) { return false; } })();
   const now = () => Date.now();
+
   function sixMonths(time) {
     const date = new Date(time);
     const day = date.getUTCDate();
@@ -25,134 +31,250 @@
       const values = document.cookie.split(';').map(x => x.trim()).filter(x => x.startsWith(NAME + '='));
       if (values.length !== 1) return null;
       const value = JSON.parse(decodeURIComponent(values[0].slice(NAME.length + 1)));
-      if (!value || value.version !== VERSION || !['accept', 'reject'].includes(value.choice)) return null;
+      if (!value || (value.version !== VERSION && value.version !== 'legal-r5-2026-12-09' && !(value.version === 'legal-r4-2026-12-01' && value.choice === 'reject')) || !['accept', 'reject'].includes(value.choice)) return null;
       if (!Number.isSafeInteger(value.decidedAt) || !Number.isSafeInteger(value.expiresAt)) return null;
       if (value.decidedAt <= 0 || value.decidedAt > now() || value.expiresAt <= now()) return null;
       if (value.expiresAt !== sixMonths(value.decidedAt)) return null;
-      return { version: VERSION, choice: value.choice, decidedAt: value.decidedAt, expiresAt: value.expiresAt };
+      return { version: value.version, choice: value.choice, decidedAt: value.decidedAt, expiresAt: value.expiresAt };
     } catch (_) { return null; }
   }
-  let forcedOff = false;
-  const isAllowed = () => !forcedOff && read()?.choice === 'accept';
-  window.NSATSAnalyticsConsent = Object.freeze({ isAllowed });
-  if (!region) return;
-  const heading = region.querySelector('[data-choice-heading]');
-  const settings = region.querySelector('[data-choice-settings]');
-  const settingsButton = region.querySelector('[data-choice-open-settings]');
-  const message = region.querySelector('[data-choice-message]');
-  const status = document.getElementById('nsats-analytics-status');
-  const links = Array.from(document.querySelectorAll('[data-analytics-settings]'));
-  const stateLine = settings ? settings.querySelectorAll('p')[1] : null;
-  let returnFocus = null;
-  let dismissed = false;
-  let saveFailed = false;
-  function closedThisSession() {
-    try { return window.sessionStorage.getItem(CLOSED) === '1'; } catch (_) { return false; }
-  }
-  function rememberClosed(on) {
+  // Retry only a one-way deletion proof, never the tracking identifier.
+  // The necessary cookie lets a later page finish an interrupted withdrawal.
+  const eraseCookie = 'nsats_erase_pending';
+  const nsatsHost = /(^|\.)nsats\.com$/i.test(location.hostname);
+  const scope = '; Path=/; SameSite=Lax' + (nsatsHost ? '; Domain=nsats.com; Secure' : '');
+  function cookie(name) {
     try {
-      if (on) window.sessionStorage.setItem(CLOSED, '1');
-      else window.sessionStorage.removeItem(CLOSED);
-    } catch (_) { /* Without session storage the notice simply appears again on the next page. */ }
+      return document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith(name + '='))?.slice(name.length + 1) || '';
+    } catch (_) { return ''; }
   }
-  function day(time) {
-    return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+  function pending() {
+    return cookie(eraseCookie).split('.').filter(s => /^[a-f0-9]{64}$/.test(s));
   }
-  function describe() {
-    if (!stateLine) return;
-    const record = read();
-    if (saveFailed) stateLine.textContent = 'Optional NSATS analytics: off. Your browser could not save a choice.';
-    else if (record && record.choice === 'accept') stateLine.textContent = 'Optional NSATS analytics: on. You accepted on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
-    else if (record) stateLine.textContent = 'Optional NSATS analytics: off. You rejected on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
-    else stateLine.textContent = 'Optional NSATS analytics: off until chosen';
-  }
-  let last = JSON.stringify(read());
-  function announce(reason, record = read()) {
-    window.dispatchEvent(new CustomEvent('nsats:analytics-choice', {
-      detail: { allowed: isAllowed(), reason, record }
-    }));
-  }
-  function show(asSettings, focus) {
-    region.hidden = false;
-    settings.hidden = !asSettings;
-    settingsButton.hidden = asSettings;
-    heading.textContent = asSettings ? 'Analytics settings' : 'Your analytics choice';
-    message.textContent = '';
-    describe();
-    if (focus) { heading.focus(); region.scrollIntoView({ block: 'start' }); }
-  }
-  function hide() {
-    const inside = region.contains(document.activeElement);
-    region.hidden = true;
-    if (inside) (returnFocus || links[0])?.focus();
-  }
-  function choose(choice) {
-    // Stop consumers immediately on withdrawal, including when persistence is blocked.
-    if (choice === 'reject') { forcedOff = true; announce('withdrawal'); }
-    const decidedAt = now();
-    const record = { version: VERSION, choice, decidedAt, expiresAt: sixMonths(decidedAt) };
-    const host = location.hostname.toLowerCase();
-    const production = host === 'nsats.com' || host.endsWith('.nsats.com');
-    const scope = production ? '; Domain=nsats.com; Secure' : (location.protocol === 'https:' ? '; Secure' : '');
+  function queue(proofs) {
     try {
-      document.cookie = NAME + '=' + encodeURIComponent(JSON.stringify(record)) +
-        '; Path=/; SameSite=Lax; Expires=' + new Date(record.expiresAt).toUTCString() +
-        '; Max-Age=' + Math.floor((record.expiresAt - decidedAt) / 1000) + scope;
-    } catch (_) { /* Deny if browser storage is unavailable. */ }
-    const saved = read();
-    if (!saved || saved.choice !== choice || saved.decidedAt !== decidedAt) {
-      forcedOff = true;
-      saveFailed = true;
-      describe();
-      message.textContent = 'Your browser could not save this choice. Optional analytics remains off.';
-      announce('storage-unavailable');
-      return;
+      document.cookie = eraseCookie + '=' + proofs.join('.') + scope + '; Max-Age=' + (proofs.length ? 86400 : 0);
+    } catch (_) { /* Try delivery immediately even when storage is unavailable. */ }
+  }
+  const sending = new Set();
+  async function sendWithdrawal(proof) {
+    if (sending.has(proof)) return;
+    sending.add(proof);
+    try {
+      const response = await fetch('https://files.nsats.com/visit/e', {
+        method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
+        headers: {'Content-Type': 'text/plain'}, body: JSON.stringify({t: 'withdraw', proof})
+      });
+      if (response.status === 204) {
+        const saved = pending();
+        if (saved.includes(proof)) queue(saved.filter(p => p !== proof));
+      }
+    } catch (_) { /* Queued until acknowledged, or for up to a day. */ }
+    finally { sending.delete(proof); }
+  }
+  function retryWithdrawals() { pending().forEach(sendWithdrawal); }
+  async function eraseTracking() {
+    const id = cookie('nsats_visitor_id');
+    if (!id) return;
+    try { document.cookie = 'nsats_visitor_id=; Max-Age=0' + scope; } catch (_) {}
+    if (!/^[a-f0-9]{32}$/.test(id)) return;
+    try {
+      const bytes = new TextEncoder().encode('nsats-erase-v1:' + id);
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      const proof = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
+      queue([...new Set([...pending(), proof])]);
+      await sendWithdrawal(proof);
+    } catch (_) {
+      // No Web Crypto in an older browser. Use the secure receiver directly.
+      try {
+        await fetch('https://files.nsats.com/visit/e', {
+          method: 'POST', credentials: 'omit', referrerPolicy: 'no-referrer', keepalive: true,
+          headers: {'Content-Type': 'text/plain'}, body: JSON.stringify({t: 'withdraw', vid: id})
+        });
+      } catch (_) {}
     }
-    forcedOff = false;
-    dismissed = false;
-    saveFailed = false;
-    rememberClosed(false);
-    describe();
-    last = JSON.stringify(saved);
-    announce('choice', saved);
-    status.textContent = choice === 'accept' ? 'Your analytics choice has been saved.' : 'Your choice has been saved. Optional analytics is now off in this browser. Contact our privacy team about information already collected.';
-    hide();
   }
-  region.querySelectorAll('[data-choice]').forEach(button => {
-    button.disabled = false;
-    button.addEventListener('click', () => choose(button.dataset.choice));
-  });
-  settingsButton.disabled = false;
-  settingsButton.addEventListener('click', () => show(true, true));
-  const close = region.querySelector('[data-choice-close]');
-  close.disabled = false;
-  function dismiss() { dismissed = true; if (!read()) rememberClosed(true); hide(); }
-  close.addEventListener('click', dismiss);
-  region.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { event.preventDefault(); dismiss(); }
-  });
-  links.forEach(link => link.addEventListener('click', event => {
-    event.preventDefault(); returnFocus = link; show(true, true);
-  }));
-  function sync() {
-    const record = read();
-    const next = JSON.stringify(record);
-    if (next !== last) {
-      last = next;
-      announce(record ? 'other-page-choice' : 'expired-or-removed', record);
+  window.addEventListener('online', retryWithdrawals);
+  window.addEventListener('pageshow', retryWithdrawals);
+  window.setInterval(retryWithdrawals, 60000);
+  retryWithdrawals();
+
+  let forcedOff = false;
+  const isAllowed = () => !gpc && !forcedOff && read()?.choice === 'accept';
+  window.NSATSAnalyticsConsent = Object.freeze({ isAllowed, choiceRecord: () => isAllowed() ? read() : null, globalPrivacyControl: gpc });
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, v);
+    if (text) node.textContent = text;
+    return node;
+  }
+  function link(href, text) { return el('a', { href: root + href }, text); }
+
+  function build() {
+    const region = el('section', { class: 'nsats-banner', id: 'nsats-analytics-choice', 'aria-labelledby': 'nsats-banner-title', hidden: '' });
+    const inner = el('div', { class: 'nsats-banner-inner' });
+    const text = el('div', { class: 'nsats-banner-text' });
+    const heading = el('h2', { id: 'nsats-banner-title', tabindex: '-1' }, 'Your analytics choice');
+    const p1 = el('p', {}, 'We record requests to detect site scans and attacks on our forms. If you accept analytics, NSATS can recognise your browser and measure how you use pages and links. You can reject analytics or change your choice at any time. Both choices give you the same access.');
+    const p2 = el('p', {});
+    p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
+    const settings = el('div', { class: 'nsats-banner-settings', hidden: '' });
+    const lineNecessary = el('p', {}, 'Necessary functions and security record: always active');
+    const lineOptional = el('p', {});
+    const lineGpc = el('p', { hidden: '' }, 'Your browser is sending Global Privacy Control. Optional analytics stays off while this signal is active.');
+    settings.append(lineNecessary, lineOptional, lineGpc);
+    const message = el('p', { role: 'status', 'aria-live': 'polite' });
+    text.append(heading, p1, p2, settings, message);
+    const actions = el('div', { class: 'nsats-banner-actions' });
+    const accept = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Accept analytics');
+    const reject = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Reject analytics');
+    const settingsButton = el('button', { class: 'nsats-banner-button', type: 'button', 'aria-expanded': 'false' }, 'Settings');
+    actions.append(accept, reject, settingsButton);
+    const close = el('button', { class: 'nsats-banner-close', type: 'button', 'aria-label': 'Close analytics notice without changing your choice' }, '×');
+    inner.append(text, actions, close);
+    region.append(inner);
+    const status = el('div', { class: 'nsats-banner-status', id: 'nsats-analytics-status', role: 'status', 'aria-live': 'polite' });
+    document.body.append(region, status);
+    return { region, heading, settings, lineOptional, lineGpc, message, accept, reject, settingsButton, close, status };
+  }
+
+  function start() {
+    // Revision 03 placed the notice inside each page; remove any copy left in a cached page.
+    document.querySelectorAll('section.nsats-choice, .nsats-choice-status').forEach(n => n.remove());
+    const ui = build();
+    for (const form of document.querySelectorAll('form[method="post" i]')) {
+      if (form.querySelector('[data-collection-link]')) continue;
+      const note = el('p', { 'data-collection-link': '' });
+      note.append(link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
+      form.prepend(note);
+    }
+    if (!document.querySelector('[data-analytics-settings]')) {
+      // Pages without their own link: place it with the other legal links in the footer.
+      const control = el('a', {href: '#nsats-analytics-choice', 'data-analytics-settings': ''}, 'Analytics settings');
+      const row = document.querySelector('footer .review-links');
+      if (row) row.insertBefore(control, row.querySelector('.locale-link'));
+      else {
+        const access = el('p', {class: 'nsats-settings-access'});
+        access.append(control);
+        (document.querySelector('footer') || document.querySelector('main') || document.body).append(access);
+      }
+    }
+    ui.accept.disabled = gpc;
+    const links = Array.from(document.querySelectorAll('[data-analytics-settings]'));
+    let returnFocus = null;
+    let dismissed = false;
+    let saveFailed = false;
+    let spacer = '';
+
+    function closedThisSession() { try { return window.sessionStorage.getItem(CLOSED) === '1'; } catch (_) { return false; } }
+    function rememberClosed(on) {
+      try { if (on) window.sessionStorage.setItem(CLOSED, '1'); else window.sessionStorage.removeItem(CLOSED); } catch (_) { /* shown again on the next page */ }
+    }
+    function day(time) { return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }); }
+    function describe() {
+      const record = read();
+      if (gpc) ui.lineOptional.textContent = 'Optional NSATS analytics is off.';
+      else if (saveFailed) ui.lineOptional.textContent = 'Optional NSATS analytics: off. Your browser could not save a choice.';
+      else if (record && record.choice === 'accept') ui.lineOptional.textContent = 'Optional NSATS analytics: on. You accepted on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
+      else if (record) ui.lineOptional.textContent = 'Optional NSATS analytics: off. You rejected on ' + day(record.decidedAt) + '; this choice lasts until ' + day(record.expiresAt) + '.';
+      else ui.lineOptional.textContent = 'Optional NSATS analytics: off until chosen';
+      ui.lineGpc.hidden = !gpc;
+    }
+    function pad() {
+      // Keep the end of the page reachable above the banner.
+      if (ui.region.hidden) { document.body.style.paddingBottom = spacer; return; }
+      document.body.style.paddingBottom = (ui.region.offsetHeight + 8) + 'px';
+    }
+    function announce(reason, record = read()) {
+      if (!isAllowed()) eraseTracking();
+      window.dispatchEvent(new CustomEvent('nsats:analytics-choice', { detail: { allowed: isAllowed(), reason, record } }));
+    }
+    function show(asSettings, focus) {
+      ui.region.hidden = false;
+      ui.settings.hidden = !asSettings;
+      ui.settingsButton.setAttribute('aria-expanded', asSettings ? 'true' : 'false');
+      ui.heading.textContent = asSettings ? 'Analytics settings' : 'Your analytics choice';
+      ui.message.textContent = '';
       describe();
-      if (!record) { dismissed = closedThisSession(); if (!dismissed) show(false, false); }
-      else if (!settings.hidden) { /* Preserve an open settings interaction. */ }
-      else hide();
-    } else if (!record && !dismissed && region.hidden) show(false, false);
+      pad();
+      if (focus) ui.heading.focus();
+    }
+    function hide() {
+      const inside = ui.region.contains(document.activeElement);
+      ui.region.hidden = true;
+      pad();
+      if (inside) {
+        const target = returnFocus || document.querySelector('main');
+        if (target && !returnFocus && !target.hasAttribute('tabindex')) target.tabIndex = -1;
+        target?.focus({ preventScroll: true });
+      }
+      returnFocus = null;
+    }
+    function choose(choice) {
+      if (gpc && choice === 'accept') return;
+      // A second press cannot renew an existing tracking period.
+      if (choice === 'accept' && isAllowed()) { hide(); return; }
+      if (choice === 'reject') { forcedOff = true; announce('withdrawal'); }
+      const decidedAt = now();
+      const record = { version: VERSION, choice, decidedAt, expiresAt: sixMonths(decidedAt) };
+      const host = location.hostname.toLowerCase();
+      const production = host === 'nsats.com' || host.endsWith('.nsats.com');
+      const scope = production ? '; Domain=nsats.com; Secure' : (location.protocol === 'https:' ? '; Secure' : '');
+      try {
+        document.cookie = NAME + '=' + encodeURIComponent(JSON.stringify(record)) +
+          '; Path=/; SameSite=Lax; Expires=' + new Date(record.expiresAt).toUTCString() +
+          '; Max-Age=' + Math.floor((record.expiresAt - decidedAt) / 1000) + scope;
+      } catch (_) { /* treated as not saved below */ }
+      const saved = read();
+      if (!saved || saved.choice !== choice || saved.decidedAt !== decidedAt) {
+        forcedOff = true; saveFailed = true; describe();
+        ui.message.textContent = 'Your browser could not save this choice. Optional analytics remains off.';
+        announce('storage-unavailable');
+        return;
+      }
+      forcedOff = false; dismissed = false; saveFailed = false;
+      rememberClosed(false);
+      describe();
+      last = JSON.stringify(saved);
+      announce('choice', saved);
+      ui.status.textContent = choice === 'accept' ? 'Your analytics choice has been saved.' : 'Your choice has been saved. Optional analytics is off in this browser.';
+      hide();
+    }
+    function dismiss() { dismissed = true; if (!read()) rememberClosed(true); hide(); }
+
+    ui.accept.addEventListener('click', () => choose('accept'));
+    ui.reject.addEventListener('click', () => choose('reject'));
+    ui.settingsButton.addEventListener('click', () => show(ui.settings.hidden, true));
+    ui.close.addEventListener('click', dismiss);
+    ui.region.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); dismiss(); } });
+    links.forEach(a => a.addEventListener('click', e => { e.preventDefault(); returnFocus = a; show(true, true); }));
+    window.addEventListener('resize', pad);
+
+    // Whether the banner should open by itself: no saved choice, not closed in this tab, and no GPC signal.
+    const wantsBanner = () => !read() && !dismissed && !gpc;
+    let last = JSON.stringify(read());
+    function sync() {
+      const record = read();
+      const next = JSON.stringify(record);
+      if (next !== last) {
+        last = next;
+        announce(record ? 'other-page-choice' : 'expired-or-removed', record);
+        describe();
+        if (!record) { dismissed = closedThisSession(); if (wantsBanner()) show(false, false); }
+        else if (ui.settings.hidden) hide();
+      }
+    }
+    window.addEventListener('focus', sync);
+    window.addEventListener('pageshow', sync);
+    document.addEventListener('visibilitychange', sync);
+    window.setInterval(sync, 1000);
+
+    spacer = document.body.style.paddingBottom || '';
+    dismissed = closedThisSession();
+    if (gpc && read()?.choice === 'accept') choose('reject');
+    if (wantsBanner()) show(false, false); else { ui.region.hidden = true; describe(); }
+    announce('initial');
   }
-  window.addEventListener('focus', sync);
-  window.addEventListener('pageshow', sync);
-  document.addEventListener('visibilitychange', sync);
-  window.setInterval(sync, 1000);
-  if (read()) region.hidden = true;
-  else if (closedThisSession()) { dismissed = true; region.hidden = true; }
-  else show(false, false);
-  describe();
-  announce('initial');
+  if (document.body) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
 })();
