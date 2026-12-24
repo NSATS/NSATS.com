@@ -168,19 +168,15 @@
     const text = el('div', { class: 'nsats-banner-text' });
     const heading = el('h2', { id: 'nsats-banner-title', tabindex: '-1' }, 'Your analytics choice');
     const p1 = el('p', {}, 'We log requests to detect attacks. With your permission, we measure site use and recognise repeat visits. You can change your choice at any time.');
-    const objection = el('p', { class: 'nsats-objection' });
-    const label = el('strong', {});
-    label.append(link('nsats/trust/privacy/index.html#right-to-object', 'Your right to object'));
-    objection.append(label, document.createTextNode(' — You can object to direct marketing at any time. When we rely on legitimate interests, you can object for reasons specific to your situation.'));
     const p2 = el('p', {});
-    p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
+    p2.append(link('nsats/trust/cookies/index.html', 'Cookies and analytics choices'), document.createTextNode(' · '), link('nsats/trust/privacy/index.html#collection', 'Privacy notice'));
     const settings = el('div', { class: 'nsats-banner-settings', hidden: '' });
     const lineNecessary = el('p', {}, 'Necessary functions and security record: always active');
     const lineOptional = el('p', {});
     const lineGpc = el('p', { hidden: '' }, 'Your browser is sending Global Privacy Control. Optional analytics stays off while this signal is active.');
     settings.append(lineNecessary, lineOptional, lineGpc);
     const message = el('p', { role: 'status', 'aria-live': 'polite' });
-    text.append(heading, p1, p2, objection, settings, message);
+    text.append(heading, p1, p2, settings, message);
     const actions = el('div', { class: 'nsats-banner-actions' });
     const accept = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Accept analytics');
     const reject = el('button', { class: 'nsats-banner-button', type: 'button' }, 'Reject analytics');
@@ -201,7 +197,7 @@
     for (const form of document.querySelectorAll('form[method="post" i]')) {
       if (form.querySelector('[data-collection-link]')) continue;
       const note = el('p', { 'data-collection-link': '' });
-      note.append(link('nsats/trust/privacy/index.html#collection', 'Privacy notice at collection'));
+      note.append(link('nsats/trust/privacy/index.html#collection', 'Privacy notice'));
       form.prepend(note);
     }
     if (!document.querySelector('[data-analytics-settings]')) {
@@ -214,12 +210,6 @@
         access.append(control);
         (document.querySelector('footer') || document.querySelector('main') || document.body).append(access);
       }
-    }
-    // Keep the right accessible after a saved choice and with Global Privacy Control.
-    const footerControl = document.querySelector('footer [data-analytics-settings], .nsats-settings-access [data-analytics-settings]') ||
-      document.querySelector('[data-analytics-settings]');
-    if (footerControl && !footerControl.parentElement.querySelector('a[href$="#right-to-object"]')) {
-      footerControl.after(document.createTextNode(' '), link('nsats/trust/privacy/index.html#right-to-object', 'Your right to object'));
     }
     ui.accept.disabled = gpc;
     const links = Array.from(document.querySelectorAll('[data-analytics-settings]'));
